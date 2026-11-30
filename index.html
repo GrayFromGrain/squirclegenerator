@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Squircle Generator</title>
+<style>
+:root{--bg:#F3EDE2;--fg:#1E1E1D;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg)}
+body{color:var(--fg);font:15px/1.3 ui-sans-serif,system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+#app{position:relative;height:100%;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.fab{position:absolute;top:12px;height:40px;min-width:40px;padding:0 12px;border:0;border-radius:14px;background:transparent;color:var(--fg);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:opacity .25s}
+.fab[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--fg)}
+.dot{display:inline-block;width:18px;height:18px;border-radius:50%;background:var(--fg);vertical-align:middle}
+#pal{position:absolute;left:12px;top:60px;display:none;flex-direction:column;gap:12px;padding:12px;background:var(--bg);border:2px solid var(--fg);border-radius:16px;max-width:calc(100% - 28px);box-sizing:border-box}
+#pal.open{display:flex}
+.sws{display:grid;grid-template-columns:repeat(5,32px);gap:10px}
+.sws button{width:32px;height:32px;border-radius:50%;border:0;padding:0;cursor:pointer}
+.sws button.on{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--fg)}
+.tgs{display:flex;gap:8px}
+.tg{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;font-size:14px;font-weight:600;padding:7px 10px;border-radius:10px;box-shadow:inset 0 0 0 1.5px var(--fg);cursor:pointer}
+.tg.on{background:var(--fg);color:var(--bg)}
+#panel{position:fixed;left:50%;bottom:0;width:min(100%,560px);box-sizing:border-box;transform:translate(-50%,0);color:var(--fg);padding:0 22px calc(12px + env(safe-area-inset-bottom,0px));transition:transform .38s cubic-bezier(.3,.7,.2,1);pointer-events:none}
+#panel .row,#panel .acts button,#panel .grab{pointer-events:auto}
+#app.bare #panel{transform:translate(-50%,calc(100% - 26px - env(safe-area-inset-bottom,0px)))}
+#body{opacity:1;visibility:visible;transition:opacity .3s .1s,visibility 0s}
+#app.bare #body{opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .4s}
+#app.bare .fab{opacity:0;pointer-events:none}
+#app.bare #pal{display:none}
+.grab{height:26px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.grab i{width:38px;height:4px;border-radius:2px;background:var(--fg)}
+.row{display:grid;grid-template-columns:98px 1fr 36px;align-items:center;gap:6px;height:38px}
+.row span{font-weight:700}
+.row b{font-weight:400;font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
+#more{display:none;margin-top:4px;padding-top:4px;border-top:1px solid var(--fg)}
+#panel.more #more{display:block}
+.acts{display:flex;justify-content:space-between;margin-top:6px}
+.acts button{border:0;background:transparent;color:var(--fg);font:inherit;font-weight:400;padding:6px 0;cursor:pointer}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:var(--fg);opacity:1;background:color-mix(in srgb,var(--fg) 30%,transparent)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--fg);margin-top:-8.5px;border:0}
+input[type=range]::-moz-range-track{height:3px;border-radius:2px;background:color-mix(in srgb,var(--fg) 30%,transparent)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--fg)}
+</style>
+</head>
+<body>
+<div id="app">
+ <canvas id="cv"></canvas>
+ <button class="fab" id="theme" style="left:12px" aria-label="Invert colors">◐</button>
+ <button class="fab" id="pbtn" style="left:60px" aria-label="Colors and texture"><i class="dot"></i></button>
+ <button class="fab" id="comb" style="right:12px" aria-pressed="false">Curvature comb</button>
+ <div id="pal"><div class="sws" id="sws"></div><div class="tgs"><button class="tg" id="grain">Grain</button><button class="tg" id="paper">Paper</button></div></div>
+ <div id="panel">
+  <div class="grab" id="grab" title="Show or hide controls"><i></i></div>
+  <div id="body">
+   <div id="main"></div>
+   <div id="more"></div>
+   <div class="acts"><button id="size">Size</button><button id="reset">Reset</button></div>
+  </div>
+ </div>
+</div>
+<script>
+const $=s=>document.querySelector(s),root=document.documentElement,app=$('#app');
+/*GEO*/
+// Outline built from its curvature profile: k(s) = side bulge (never negative) + corner bump with C2 smootherstep ramps -> G3 or better.
+const R6=x=>{const x2=x*x;return x2*x2*(2.5-3*x+x2)};
+const sm=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)};
+// ramp widths f1 (next to the top/bottom side) and f2 (next to the left/right side) fade out as that side runs out of straight length,
+// so round ends stay one constant-curvature arc instead of showing a notch where two corners meet
+function head(u,f1,f2,TB,ea,c,eh,ev){
+ const tot=1-(f1+f2)/2;
+ const P=u<f1?f1*R6(u/f1):u>1-f2?tot-f2*R6((1-u)/f2):f1/2+(u-f1);
+ return ea+c*(eh*u+(ev-eh)*R6(u))+TB*P/tot;
+}
+// quarter outline: top-middle (heading 0) to right-middle (heading 90deg): half-side a, corner c, half-side b
+function quarter(a,b,c,eh,ev,f1,f2,n,pts){
+ const ea=eh*a,TB=Math.PI/2-(ea+ev*b+c*(eh+ev)/2),nh=60;
+ let x=Math.sin(ea)/eh,y=(1-Math.cos(ea))/eh;
+ if(pts&&a>.02)for(let i=1;i<=nh;i++){const s=a*i/nh;pts.push([Math.sin(eh*s)/eh,(1-Math.cos(eh*s))/eh])}
+ const j1=[x,y];let mid=[x,y];
+ if(c>1e-9)for(let i=0;i<n;i++){
+  const th=head((i+.5)/n,f1,f2,TB,ea,c,eh,ev);x+=c/n*Math.cos(th);y+=c/n*Math.sin(th);
+  if(pts&&c>.02)pts.push([x,y]);
+  if(i+1===n>>1)mid=[x,y];
+ }
+ const eb=ev*b,x0=x,y0=y;
+ if(pts&&b>.02)for(let i=1;i<=nh;i++){const s=b*i/nh;pts.push([x0+(Math.cos(eb-ev*s)-Math.cos(eb))/ev,y0+(Math.sin(eb)-Math.sin(eb-ev*s))/ev])}
+ const E=[x0+(1-Math.cos(eb))/ev,y0+Math.sin(eb)/ev];E.mid=mid;E.j1=j1;E.j2=[x0,y0];return E;
+}
+let MEMO=null;
+function geometry(w,h,rho,blend,infl){
+ const m=Math.min(w,h),t=sm((rho-.75)/.17),f=.012+.488*blend/100,THR=.08*m;
+ // sys: closure solver for given side curvatures (eh on top/bottom sides, ev on left/right) and ramp widths
+ const sys=(eh,ev,f1,f2,hi)=>{
+  let ga=w/2,gb=h/2;
+  const solve=c=>{let a=ga,b=gb;
+   for(let i=0;i<40;i++){const E=quarter(a,b,c,eh,ev,f1,f2,40),ra=w/2-E[0],rb=h/2-E[1];
+    if(!isFinite(ra+rb))return[-1,-1];
+    a+=ra;b+=rb;if(Math.abs(ra)+Math.abs(rb)<1e-4)break}
+   ga=a;gb=b;return[a,b]};
+  const Q=(c,n)=>{const r=solve(c);return quarter(r[0],r[1],c,eh,ev,f1,f2,n||40)};
+  let lo=0,up=hi;
+  for(let i=0;i<14;i++){const mid=(lo+up)/2,r=solve(mid);if(r[0]>=-1e-4&&r[1]>=-1e-4)lo=mid;else up=mid}
+  return{eh,ev,f1,f2,solve,Q,cmax:lo};
+ };
+ const off=E=>(w/2-E.mid[0]+E.mid[1])/2,ext=E=>(w/2-E.j1[0]+E.j2[1])/2;
+ const key=[w,h,rho,blend].join();
+ if(!MEMO||MEMO.key!==key){
+  const T=.2929*rho*m/2;
+  const pass=(f1,f2)=>{
+   const ref=sys(1e-6,1e-6,f1,f2,2.2*m);let c0=0;
+   // roundness fixes where the corner midpoint sits (blend widens/tightens the transition around it)
+   if(T>0){
+    if(off(ref.Q(ref.cmax))<=T)c0=ref.cmax;
+    else{let l=0,u=ref.cmax;for(let i=0;i<14;i++){const mid=(l+u)/2;if(off(ref.Q(mid))<T)l=mid;else u=mid}c0=l}
+   }
+   // near full roundness: largest possible corner, so the ends become one true round arc
+   c0+=(ref.cmax-c0)*t;
+   return{ref,c0,r0:ref.solve(c0)};
+  };
+  const p1=pass(f,f);
+  const fade=a=>1-t*(1-sm(a/THR)),f1=Math.max(f*fade(p1.r0[0]),1e-4),f2=Math.max(f*fade(p1.r0[1]),1e-4);
+  const p2=pass(f1,f2);
+  MEMO={key,ref:p2.ref,c0:p2.c0,f1,f2,X:ext(p2.ref.Q(p2.c0)),a0:Math.max(p2.r0[0],0),b0:Math.max(p2.r0[1],0)};
+ }
+ const{ref,c0,f1,f2,X,a0,b0}=MEMO;
+ let cur=ref,c=c0,r;
+ if(infl>0){
+  // equal sag on every side (short sides get the tighter radius); 100% uses nearly all the turning the outline has to give
+  const rv=(w/h)**2,T1=a0+rv*b0+c0*(1+rv)/2;let g=1;
+  for(let it=0;it<6;it++){
+   const eh=Math.max(infl/100*.9*g*(Math.PI/2)/T1,1e-6);
+   cur=sys(eh,Math.max(eh*rv,1e-6),f1,f2,Math.min(2.2*m,ref.cmax*1.5+2));c=c0;
+   // inflation keeps the corner end points where they were
+   if(c0>0){
+    if(ext(cur.Q(cur.cmax))<=X)c=cur.cmax;
+    else{let l=0,u=cur.cmax;for(let i=0;i<14;i++){const mid=(l+u)/2;if(ext(cur.Q(mid))<X)l=mid;else u=mid}c=l}
+   }
+   r=cur.solve(c);
+   const TB=Math.PI/2-(cur.eh*Math.max(r[0],0)+cur.ev*Math.max(r[1],0)+c*(cur.eh+cur.ev)/2);
+   if(TB>=.02)break;g*=.8;
+  }
+ }else r=ref.solve(c0);
+ const Q=[[0,0]];
+ const E=quarter(Math.max(r[0],0),Math.max(r[1],0),c,cur.eh,cur.ev,f1,f2,140,Q);
+ const q=Q.map(p=>[p[0],p[1]-E[1]]),L=q.length,o=[];
+ for(let i=0;i<L;i++)o.push(q[i]);
+ for(let i=L-2;i>=0;i--)o.push([q[i][0],-q[i][1]]);
+ for(let i=1;i<L;i++)o.push([-q[i][0],-q[i][1]]);
+ for(let i=L-2;i>=1;i--)o.push([-q[i][0],q[i][1]]);
+ o.ext=ext(cur.Q(c));
+ return o;
+}
+/*END*/
+const CREAM='#F3EDE2';
+const COL=[['Ink','#1E1E1D'],['Navy','#0A1247'],['Indigo','#3B43A6'],['Petrol','#12303C'],['Sage','#557666'],['Green','#3F8E4E'],['Gold','#C4A04A'],['Orange','#EE7A38'],['Coral','#E45C44'],['Umber','#5B1A0B']];
+const D={w:260,h:260,rad:60,blend:55,infl:20,cs:50,col:0};
+const S=Object.assign({comb:false,grain:false,paper:false,inv:matchMedia('(prefers-color-scheme:dark)').matches},D);
+const MAIN=[['rad','Roundness',0,100],['infl','Inflate',0,100],['blend','Blend',0,100]];
+const MORE=[['w','Width',60,400],['h','Height',60,400],['cs','Comb',10,100]];
+const cols=()=>{const c=COL[S.col][1];return S.inv?{bg:c,fg:CREAM}:{bg:CREAM,fg:c}};
+
+function shape(){
+ const o=geometry(S.w,S.h,S.rad/100,S.blend,S.infl),N=o.length;
+ const out=o.map((p,i)=>{const a=o[(i+N-1)%N],b=o[(i+1)%N],tx=b[0]-a[0],ty=b[1]-a[1],L=Math.hypot(tx,ty)||1;return{x:p[0],y:p[1],nx:ty/L,ny:-tx/L}});
+ const kap=out.map((q,i)=>{
+  const a=out[(i+N-1)%N],b=out[(i+1)%N],x1=q.x-a.x,y1=q.y-a.y,x2=b.x-q.x,y2=b.y-q.y,l1=Math.hypot(x1,y1),l2=Math.hypot(x2,y2);
+  return l1<1e-9||l2<1e-9?0:Math.atan2(x1*y2-y1*x2,x1*x2+y1*y2)/((l1+l2)/2);
+ });
+ return{out,kap,m:Math.min(S.w,S.h)};
+}
+
+// textures: fine film grain and a subtle paper tooth (periodic value noise + fibers), blended with overlay
+const TEX={};
+const lat=g=>Float32Array.from({length:g*g},Math.random);
+function vn(a,g,x,y,N){
+ const fx=x/N*g,fy=y/N*g,ix=Math.floor(fx),iy=Math.floor(fy),s=t=>t*t*(3-2*t),u=s(fx-ix),v=s(fy-iy),p=(i,j)=>a[(j%g)*g+(i%g)];
+ return(p(ix,iy)*(1-u)+p(ix+1,iy)*u)*(1-v)+(p(ix,iy+1)*(1-u)+p(ix+1,iy+1)*u)*v;
+}
+function tile(kind){
+ if(TEX[kind])return TEX[kind];
+ const N=kind==='paper'?512:256,c=document.createElement('canvas');c.width=c.height=N;
+ const x=c.getContext('2d'),im=x.createImageData(N,N),d=im.data,A=lat(8),B=lat(32);
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){
+  const v=kind==='paper'?128+(vn(A,8,i,j,N)-.5)*70+(vn(B,32,i,j,N)-.5)*50+(Math.random()-.5)*30
+   :128+(Math.random()+Math.random()+Math.random()-1.5)*110;
+  const k=(j*N+i)*4;d[k]=d[k+1]=d[k+2]=v;d[k+3]=255;
+ }
+ x.putImageData(im,0,0);
+ if(kind==='paper'){
+  x.lineWidth=.7;
+  for(let i=0;i<900;i++){
+   const px=24+Math.random()*464,py=24+Math.random()*464,a=Math.random()*6.283,l=5+Math.random()*13;
+   x.strokeStyle=i%2?'rgba(255,255,255,.16)':'rgba(0,0,0,.12)';
+   x.beginPath();x.moveTo(px,py);x.lineTo(px+Math.cos(a)*l,py+Math.sin(a)*l);x.stroke();
+  }
+ }
+ return TEX[kind]=c;
+}
+const PAT={};
+function texture(kind,alpha){
+ const r=devicePixelRatio||1;
+ if(!PAT[kind]||PAT[kind].r!==r){
+  const p=ctx.createPattern(tile(kind),'repeat');
+  try{p.setTransform(new DOMMatrix().scale(r))}catch(e){}
+  PAT[kind]={p,r};
+ }
+ ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='overlay';ctx.globalAlpha=alpha;
+ ctx.fillStyle=PAT[kind].p;ctx.fillRect(0,0,cv.width,cv.height);ctx.restore();
+}
+
+const cv=$('#cv'),ctx=cv.getContext('2d'),panel=$('#panel');
+const inset=()=>parseFloat(getComputedStyle(root).paddingBottom)||0;
+let pad=0,padT=0;
+const setPad=()=>{padT=app.classList.contains('bare')?26:Math.max(0,panel.offsetHeight-inset())};
+function size(){const r=devicePixelRatio||1;cv.width=Math.round(cv.clientWidth*r);cv.height=Math.round(cv.clientHeight*r)}
+function draw(){
+ pad+=(padT-pad)*.18;if(Math.abs(padT-pad)>.4)req();else pad=padT;
+ const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight,{bg,fg}=cols();
+ const{out,kap,m}=shape(),hidden=app.classList.contains('bare');
+ let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+ out.forEach(q=>{x0=Math.min(x0,q.x);x1=Math.max(x1,q.x);y0=Math.min(y0,q.y);y1=Math.max(y1,q.y)});
+ const RH=Math.max(60,H-pad),sc=Math.min(W*.68/(x1-x0),RH*.66/(y1-y0));
+ const xf=()=>{ctx.setTransform(r,0,0,r,0,0);ctx.translate(W/2,RH/2);ctx.scale(sc,sc);ctx.translate(-(x0+x1)/2,-(y0+y1)/2)};
+ ctx.setTransform(r,0,0,r,0,0);ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+ ctx.save();xf();
+ ctx.beginPath();out.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.closePath();
+ ctx.fillStyle=fg;ctx.fill();ctx.restore();
+ if(S.paper)texture('paper',.55);
+ if(S.grain)texture('grain',.5);
+ if(S.comb&&!hidden){
+  const f=S.cs/50,cap=m*.3,tips=[];
+  ctx.save();xf();
+  ctx.strokeStyle=fg;ctx.lineWidth=.8/sc;ctx.beginPath();
+  out.forEach((q,i)=>{
+   const l=Math.min(cap,Math.max(0,kap[i])*(m/2)*m*.045*f),tx=q.x+q.nx*l,ty=q.y+q.ny*l;
+   tips.push([tx,ty]);
+   if(i%2===0){ctx.moveTo(q.x,q.y);ctx.lineTo(tx,ty)}
+  });
+  ctx.stroke();
+  ctx.lineWidth=1.5/sc;ctx.beginPath();
+  tips.forEach((t,i)=>i?ctx.lineTo(t[0],t[1]):ctx.moveTo(t[0],t[1]));ctx.closePath();ctx.stroke();
+  ctx.restore();
+ }
+}
+let q=0;const req=()=>{if(!q){q=1;requestAnimationFrame(()=>{q=0;draw()})}};
+
+const pal=$('#pal'),rows={};
+function addRow(host,[k,l,mn,mx]){
+ const r=document.createElement('label');r.className='row';
+ r.innerHTML=`<span>${l}</span><input type="range" min="${mn}" max="${mx}" step="1"><b></b>`;
+ r.querySelector('input').oninput=e=>{S[k]=+e.target.value;ui();req()};
+ host.append(r);rows[k]=r;
+}
+MAIN.forEach(d=>addRow($('#main'),d));MORE.forEach(d=>addRow($('#more'),d));
+COL.forEach(([n,c],i)=>{const b=document.createElement('button');b.title=n;b.setAttribute('aria-label',n);b.style.background=c;b.onclick=()=>{S.col=i;ui();req()};$('#sws').append(b)});
+let lastCol='';
+function ui(){
+ const{bg,fg}=cols();
+ if(lastCol!==bg+fg){lastCol=bg+fg;root.style.setProperty('--bg',bg);root.style.setProperty('--fg',fg)}
+ for(const k in rows){const i=rows[k].querySelector('input');if(+i.value!==S[k])i.value=S[k];const v=k==='w'||k==='h'?S[k]:'',b=rows[k].querySelector('b');if(b.textContent!==''+v)b.textContent=v}
+ rows.cs.style.display=S.comb?'':'none';
+ [...$('#sws').children].forEach((b,i)=>b.classList.toggle('on',i===S.col));
+ $('#comb').setAttribute('aria-pressed',S.comb);
+ $('#grain').classList.toggle('on',S.grain);$('#paper').classList.toggle('on',S.paper);
+}
+const bare=()=>{app.classList.toggle('bare');pal.classList.remove('open');setPad();req()};
+$('#comb').onclick=()=>{S.comb=!S.comb;ui();setPad();req()};
+$('#theme').onclick=()=>{S.inv=!S.inv;ui();req()};
+$('#pbtn').onclick=()=>pal.classList.toggle('open');
+$('#grain').onclick=()=>{S.grain=!S.grain;ui();req()};
+$('#paper').onclick=()=>{S.paper=!S.paper;ui();req()};
+$('#grab').onclick=bare;
+$('#size').onclick=()=>{panel.classList.toggle('more');setPad();req()};
+$('#reset').onclick=()=>{Object.assign(S,D,{col:S.col});ui();req()};
+cv.addEventListener('click',()=>{if(pal.classList.contains('open'))pal.classList.remove('open');else bare()});
+addEventListener('keydown',e=>{if(e.key==='h'||e.key==='H')bare()});
+new ResizeObserver(()=>{size();setPad();pad=padT;req()}).observe(cv);
+new ResizeObserver(()=>{setPad();req()}).observe(panel);
+ui();size();setPad();pad=padT;req();
+</script>
+</body>
+</html>
